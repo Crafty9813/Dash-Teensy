@@ -9,24 +9,36 @@ EthernetUDP udp;
 
 const uint16_t localPort = 8888;
 
-IPAddress teensyIP(192, 168, 1, 111);
-IPAddress teensyDNS(192, 168, 0, 1);
-IPAddress gateway(192, 168, 0, 1);
-IPAddress subnet(255, 255, 255, 0);
+IPAddress teensyIP(172, 31, 201, 50);
+IPAddress teensyDNS(8, 8, 8, 8);
+IPAddress gateway(172, 31, 0, 1);
+IPAddress subnet(255, 255, 0, 0);
 
+#pragma pack(push, 1)
 struct EthernetCommand {
-  uint8_t mode;
-  float p;
-  float v;
+  float amp;
+  float freq;
   float kp;
   float kd;
-  float torque;
+  uint32_t mode;
+};
+#pragma pack(pop)
+
+// MODES
+#define MENU_MODE 0
+#define MIT_MODE 1
+
+EthernetCommand cmd = {
+  0.0f,
+  0.0f,
+  0.0f,
+  0.0f,
+  MENU_MODE
 };
 
 // CAN
 #define NUM_TX_MAILBOXES 32
 #define NUM_RX_MAILBOXES 32
-constexpr int NUM_BUSSES = 2;
 
 #define CANBUS_NO 0
 #define ACT_ID 1
@@ -43,15 +55,12 @@ constexpr int NUM_BUSSES = 2;
 #define T_MIN -18.0f
 #define T_MAX 18.0f
 
+// (Not needed currently)
 // Sine command parameters — set SINE_AMP = 0 for fixed hold-zero
 #define SINE_AMP 0.6f // rad peak
 #define SINE_HZ 1.0f
 #define KP 40.0f
 #define KD 0.5f
-
-// MODES
-#define MENU_MODE 0
-#define MIT_MODE 1
 
 FlexCAN_T4<CAN1, RX_SIZE_256, TX_SIZE_16> Can0;
 FlexCAN_T4<CAN2, RX_SIZE_256, TX_SIZE_16> Can1;
@@ -64,6 +73,14 @@ uint32_t latencies[NUM_FRAMES];
 uint32_t frame_count = 0;
 bool test_done = false;
 uint32_t t_start_us = 0;
+
+void setupUDP() {
+  if (udp.begin(localPort)) {
+    Serial.printf("UDP server started on port %d.\n", localPort);
+  } else {
+    Serial.println("Failed to start UDP server.");
+  }
+}
 
 void rxCallback(const CAN_message_t &msg) {
   rx_time = micros();
@@ -96,6 +113,40 @@ void packCmd(float p, float v, float kp_val, float kd_val, float t_ff, CAN_messa
   msg.buf[7] = t_int & 0xFF;
 }
 
+void setupCAN() {
+  if (CANBUS_NO == 0) {
+    Can0.begin();
+    Can0.setBaudRate(1000000);
+    Can0.setMaxMB(NUM_TX_MAILBOXES + NUM_RX_MAILBOXES);
+    Can0.setMBFilter(ACCEPT_ALL);
+    Can0.distribute();
+    Can0.enableMBInterrupts();
+    Can0.setClock(CLK_60MHz);
+    Can0.onReceive(rxCallback);
+    Serial.println("CAN0 ready");
+  } else if (CANBUS_NO == 1) {
+    Can1.begin();
+    Can1.setBaudRate(1000000);
+    Can1.setMaxMB(NUM_TX_MAILBOXES + NUM_RX_MAILBOXES);
+    Can1.setMBFilter(ACCEPT_ALL);
+    Can1.distribute();
+    Can1.enableMBInterrupts();
+    Can1.setClock(CLK_60MHz);
+    Can1.onReceive(rxCallback);
+    Serial.println("CAN1 ready");
+  } else if (CANBUS_NO == 2) {
+    Can2.begin();
+    Can2.setBaudRate(1000000);
+    Can2.setMaxMB(NUM_TX_MAILBOXES + NUM_RX_MAILBOXES);
+    Can2.setMBFilter(ACCEPT_ALL);
+    Can2.distribute();
+    Can2.enableMBInterrupts();
+    Can2.setClock(CLK_60MHz);
+    Can2.onReceive(rxCallback);
+    Serial.println("CAN2 ready");
+  }
+}
+
 void canWrite(const CAN_message_t &msg) {
   if (CANBUS_NO == 0) Can0.write(msg);
   else if (CANBUS_NO == 1) Can1.write(msg);
@@ -118,11 +169,29 @@ void sendMode(uint8_t mode) {
   canWrite(msg);
 }
 
+bool mitEnabled = false;
+uint32_t enableTimer = 0;
+
+void enterMIT() {
+  Serial.println("Entering MIT mode...");
+
+  // Send neutral frames first
+  for (int i = 0; i < 50; i++) {
+    CAN_message_t msg;
+    packCmd(0, 0, 0, 0, 0, msg);
+    canWrite(msg);
+    delay(2);
+  }
+
+  // Send mode command
+  sendMode(MIT_MODE);
+
+  mitEnabled = true;
+  enableTimer = micros();
+}
+
 void setup() {
   Serial.begin(115200);
-
-  //while (!Serial && millis() < 4000);
-  //Serial.println("MIT motor CAN latency test starting...");
 
   Ethernet.begin(teensyIP, subnet, gateway, teensyDNS);
 
@@ -130,12 +199,7 @@ void setup() {
   
   setupCAN();
 
-  sendMode(MIT_MODE);
-
   canEvents();  // flush mode-enter response
-
-  //t_start_us = micros();
-  //Serial.printf("Sending %d frames  (sine %.2f rad @ %.1f Hz  KP=%.0f KD=%.2f)...\n", NUM_FRAMES, SINE_AMP, SINE_HZ, KP, KD);
 }
 
 void loop() {
@@ -144,18 +208,48 @@ void loop() {
 
   int packetSize = udp.parsePacket();
 
-  if (packetSize == sizeof(EthernetCommand)) {
+  if (packetSize > 0) {
 
-      EthernetCommand cmd;
+      Serial.print("Received packet, size = ");
+      Serial.println(packetSize);
+
       udp.read((uint8_t *)&cmd, sizeof(cmd));
 
-      if (cmd.mode == MENU_MODE) {
-        sendMode(MENU_MODE);
-      } else if (cmd.mode == MIT_MODE{
-        CAN_message_t msg;
-        packCmd(cmd.p, cmd.v, cmd.kp, cmd.kd, cmd.torque, msg);
-        canWrite(msg);
+      Serial.printf(
+        "amp=%.2f freq=%.2f kp=%.1f kd=%.2f mode=%d\n",
+        cmd.amp,
+        cmd.freq,
+        cmd.kp,
+        cmd.kd,
+        cmd.mode
+      );
+
+      if (cmd.mode == MIT_MODE && !mitEnabled) {
+        /*Serial.println("Entering MIT Mode");
+        sendMode(MIT_MODE);
+        mitEnabled = true;
+        t_start_us = micros();*/
+        enterMIT();
       }
+      
+      if (cmd.mode == MENU_MODE && mitEnabled) {
+        sendMode(MENU_MODE);
+        mitEnabled = false;
+      }
+  }
+
+  if (cmd.mode == MIT_MODE) {
+    float elapsed = (micros() - t_start_us) * 1e-6f;
+    float pos = cmd.amp * sinf(2.0f * M_PI * cmd.freq * elapsed);
+    float vel = cmd.amp * 2.0f * M_PI * cmd.freq * cosf(2.0f * M_PI * cmd.freq * elapsed);
+
+    CAN_message_t msg;
+
+    packCmd(pos, vel, cmd.kp, cmd.kd, 1.0f, msg);
+
+    canWrite(msg);
+    delayMicroseconds(1000);
+
   }
   
   //if (test_done) return;
@@ -211,16 +305,8 @@ void loop() {
       Serial.printf("Max: %lu us\n", mx);
     }
 
-    test_done = true;*/
-  }
-}
-
-void setupUDP() {
-  if (udp.begin(localPort)) {
-    Serial.printf("UDP server started on port %d.\n", localPort);
-  } else {
-    Serial.println("Failed to start UDP server.");
-  }
+    test_done = true;
+  }*/
 }
 
 void printNetworkConfig() {
@@ -232,38 +318,4 @@ void printNetworkConfig() {
   Serial.println(Ethernet.gatewayIP());
   Serial.print("- DNS: ");
   Serial.println(Ethernet.dnsServerIP());
-}
-
-void setupCAN() {
-  if (CANBUS_NO == 0) {
-    Can0.begin();
-    Can0.setBaudRate(1000000);
-    Can0.setMaxMB(NUM_TX_MAILBOXES + NUM_RX_MAILBOXES);
-    Can0.setMBFilter(ACCEPT_ALL);
-    Can0.distribute();
-    Can0.enableMBInterrupts();
-    Can0.setClock(CLK_60MHz);
-    Can0.onReceive(rxCallback);
-    Serial.println("CAN0 ready");
-  } else if (CANBUS_NO == 1) {
-    Can1.begin();
-    Can1.setBaudRate(1000000);
-    Can1.setMaxMB(NUM_TX_MAILBOXES + NUM_RX_MAILBOXES);
-    Can1.setMBFilter(ACCEPT_ALL);
-    Can1.distribute();
-    Can1.enableMBInterrupts();
-    Can1.setClock(CLK_60MHz);
-    Can1.onReceive(rxCallback);
-    Serial.println("CAN1 ready");
-  } else if (CANBUS_NO == 2) {
-    Can2.begin();
-    Can2.setBaudRate(1000000);
-    Can2.setMaxMB(NUM_TX_MAILBOXES + NUM_RX_MAILBOXES);
-    Can2.setMBFilter(ACCEPT_ALL);
-    Can2.distribute();
-    Can2.enableMBInterrupts();
-    Can2.setClock(CLK_60MHz);
-    Can2.onReceive(rxCallback);
-    Serial.println("CAN2 ready");
-  }
 }
