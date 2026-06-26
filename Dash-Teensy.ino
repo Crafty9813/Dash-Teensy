@@ -14,8 +14,19 @@ IPAddress teensyDNS(192, 168, 0, 1);
 IPAddress gateway(192, 168, 0, 1);
 IPAddress subnet(255, 255, 255, 0);
 
+struct EthernetCommand {
+  uint8_t mode;
+  float p;
+  float v;
+  float kp;
+  float kd;
+  float torque;
+};
+
+// CAN
 #define NUM_TX_MAILBOXES 32
 #define NUM_RX_MAILBOXES 32
+constexpr int NUM_BUSSES = 2;
 
 #define CANBUS_NO 0
 #define ACT_ID 1
@@ -38,8 +49,9 @@ IPAddress subnet(255, 255, 255, 0);
 #define KP 40.0f
 #define KD 0.5f
 
-#define MIT_MODE 5
+// MODES
 #define MENU_MODE 0
+#define MIT_MODE 1
 
 FlexCAN_T4<CAN1, RX_SIZE_256, TX_SIZE_16> Can0;
 FlexCAN_T4<CAN2, RX_SIZE_256, TX_SIZE_16> Can1;
@@ -109,54 +121,46 @@ void sendMode(uint8_t mode) {
 void setup() {
   Serial.begin(115200);
 
-  Ethernet.begin(teensyIP, subnet, gateway, teensyDNS); // MAC optional
-
-  udp.begin(localPort);
-
-  /*
-  while (!Serial && millis() < 4000);
-  Serial.println("MIT motor CAN latency test starting...");
+  //while (!Serial && millis() < 4000);
+  //Serial.println("MIT motor CAN latency test starting...");
 
   Ethernet.begin(teensyIP, subnet, gateway, teensyDNS);
+
   setupUDP();
+  
+  setupCAN();
 
-  // Wait for IP address
-  Serial.println("Waiting for IP address from DHCP...");
-  if (!Ethernet.waitForLocalIP(10000)) {
-    Serial.println("Failed to get IP address! Check your cable connection.");
-    while (true) { delay(1); } // Halt
-  }
-
-  // Print assigned network information
-  Serial.print("Teensy IP Address: ");
-  Serial.println(Ethernet.localIP());
-
-  // Bind the UDP object to the specified port
-  if (udp.begin(localPort)) {
-    Serial.printf("Listening on UDP port %d...\n", localPort);
-  } else {
-    Serial.println("Failed to bind UDP port!");
-  }
-
-  delay(500);
   sendMode(MIT_MODE);
-  delay(200);
+
   canEvents();  // flush mode-enter response
 
-  t_start_us = micros();
-  Serial.printf("Sending %d frames  (sine %.2f rad @ %.1f Hz  KP=%.0f KD=%.2f)...\n", NUM_FRAMES, SINE_AMP, SINE_HZ, KP, KD);*/
+  //t_start_us = micros();
+  //Serial.printf("Sending %d frames  (sine %.2f rad @ %.1f Hz  KP=%.0f KD=%.2f)...\n", NUM_FRAMES, SINE_AMP, SINE_HZ, KP, KD);
 }
 
 void loop() {
 
-  Serial.print("IP: ");
-  Serial.println(Ethernet.localIP());
-
-  
-  /*if (test_done) return;
-
   canEvents();
 
+  int packetSize = udp.parsePacket();
+
+  if (packetSize == sizeof(EthernetCommand)) {
+
+      EthernetCommand cmd;
+      udp.read((uint8_t *)&cmd, sizeof(cmd));
+
+      if (cmd.mode == MENU_MODE) {
+        sendMode(MENU_MODE);
+      } else if (cmd.mode == MIT_MODE{
+        CAN_message_t msg;
+        packCmd(cmd.p, cmd.v, cmd.kp, cmd.kd, cmd.torque, msg);
+        canWrite(msg);
+      }
+  }
+  
+  //if (test_done) return;
+
+  /*
   if (frame_count < NUM_FRAMES) {
     float elapsed = (micros() - t_start_us) * 1e-6f;
     float pos = SINE_AMP * sinf(2.0f * M_PI * SINE_HZ * elapsed);
@@ -207,8 +211,8 @@ void loop() {
       Serial.printf("Max: %lu us\n", mx);
     }
 
-    test_done = true;
-  }*/
+    test_done = true;*/
+  }
 }
 
 void setupUDP() {
@@ -216,16 +220,6 @@ void setupUDP() {
     Serial.printf("UDP server started on port %d.\n", localPort);
   } else {
     Serial.println("Failed to start UDP server.");
-  }
-}
-
-// TODO
-void receiveUDP() {
-  int packetSize = udp.parsePacket();
-  
-  if (packetSize > 0) {
-    const uint8_t *data = udp.data();
-    
   }
 }
 
