@@ -74,12 +74,25 @@ uint32_t frame_count = 0;
 bool test_done = false;
 uint32_t t_start_us = 0;
 
+bool mitEnabled = false;
+
 void setupUDP() {
   if (udp.begin(localPort)) {
     Serial.printf("UDP server started on port %d.\n", localPort);
   } else {
     Serial.println("Failed to start UDP server.");
   }
+}
+
+void printNetworkConfig() {
+  Serial.print("- Local IP: ");
+  Serial.println(Ethernet.localIP());
+  Serial.print("- Subnet Mask: ");
+  Serial.println(Ethernet.subnetMask());
+  Serial.print("- Gateway: ");
+  Serial.println(Ethernet.gatewayIP());
+  Serial.print("- DNS: ");
+  Serial.println(Ethernet.dnsServerIP());
 }
 
 void rxCallback(const CAN_message_t &msg) {
@@ -169,25 +182,23 @@ void sendMode(uint8_t mode) {
   canWrite(msg);
 }
 
-bool mitEnabled = false;
-uint32_t enableTimer = 0;
-
 void enterMIT() {
   Serial.println("Entering MIT mode...");
 
   // Send neutral frames first
+  /*
   for (int i = 0; i < 50; i++) {
     CAN_message_t msg;
     packCmd(0, 0, 0, 0, 0, msg);
     canWrite(msg);
     delay(2);
-  }
+  }*/
 
   // Send mode command
   sendMode(MIT_MODE);
 
   mitEnabled = true;
-  enableTimer = micros();
+  t_start_us = micros();
 }
 
 void setup() {
@@ -248,7 +259,7 @@ void loop() {
     packCmd(pos, vel, cmd.kp, cmd.kd, 1.0f, msg);
 
     canWrite(msg);
-    delayMicroseconds(1000);
+    delayMicroseconds(2000);
 
   }
   
@@ -307,15 +318,4 @@ void loop() {
 
     test_done = true;
   }*/
-}
-
-void printNetworkConfig() {
-  Serial.print("- Local IP: ");
-  Serial.println(Ethernet.localIP());
-  Serial.print("- Subnet Mask: ");
-  Serial.println(Ethernet.subnetMask());
-  Serial.print("- Gateway: ");
-  Serial.println(Ethernet.gatewayIP());
-  Serial.print("- DNS: ");
-  Serial.println(Ethernet.dnsServerIP());
 }
