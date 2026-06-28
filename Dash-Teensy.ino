@@ -26,7 +26,7 @@ struct EthernetCommand {
 
 // MODES
 #define MENU_MODE 0
-#define MIT_MODE 1
+#define MIT_MODE 5
 
 EthernetCommand cmd = {
   0.0f,
@@ -206,6 +206,10 @@ void setup() {
 
   Ethernet.begin(teensyIP, subnet, gateway, teensyDNS);
 
+  delay(500);
+
+  printNetworkConfig();
+
   setupUDP();
   
   setupCAN();
@@ -256,7 +260,7 @@ void loop() {
 
     CAN_message_t msg;
 
-    packCmd(pos, vel, cmd.kp, cmd.kd, 1.0f, msg);
+    packCmd(pos, vel, cmd.kp, cmd.kd, 0.0f, msg);
 
     canWrite(msg);
     delayMicroseconds(2000);
