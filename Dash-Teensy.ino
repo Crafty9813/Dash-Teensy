@@ -21,6 +21,8 @@ struct EthernetCommand {
   float kp;
   float kd;
   uint32_t mode;
+  uint32_t can_bus_no;
+  uint32_t can_id;
 };
 #pragma pack(pop)
 
@@ -28,20 +30,23 @@ struct EthernetCommand {
 #define MENU_MODE 0
 #define MIT_MODE 5
 
+uint32_t CANBUS_NO = 0;
+uint32_t ACT_ID = 1; // (CAN ID)
+
 EthernetCommand cmd = {
   0.0f,
   0.0f,
   0.0f,
   0.0f,
-  MENU_MODE
+  MENU_MODE,
+  CANBUS_NO,
+  ACT_ID
 };
 
 // CAN
 #define NUM_TX_MAILBOXES 32
 #define NUM_RX_MAILBOXES 32
 
-#define CANBUS_NO 0
-#define ACT_ID 1
 #define NUM_FRAMES 10000
 #define FRAME_TIMEOUT_US 5000
 
@@ -127,37 +132,37 @@ void packCmd(float p, float v, float kp_val, float kd_val, float t_ff, CAN_messa
 }
 
 void setupCAN() {
-  if (CANBUS_NO == 0) {
-    Can0.begin();
-    Can0.setBaudRate(1000000);
-    Can0.setMaxMB(NUM_TX_MAILBOXES + NUM_RX_MAILBOXES);
-    Can0.setMBFilter(ACCEPT_ALL);
-    Can0.distribute();
-    Can0.enableMBInterrupts();
-    Can0.setClock(CLK_60MHz);
-    Can0.onReceive(rxCallback);
-    Serial.println("CAN0 ready");
-  } else if (CANBUS_NO == 1) {
-    Can1.begin();
-    Can1.setBaudRate(1000000);
-    Can1.setMaxMB(NUM_TX_MAILBOXES + NUM_RX_MAILBOXES);
-    Can1.setMBFilter(ACCEPT_ALL);
-    Can1.distribute();
-    Can1.enableMBInterrupts();
-    Can1.setClock(CLK_60MHz);
-    Can1.onReceive(rxCallback);
-    Serial.println("CAN1 ready");
-  } else if (CANBUS_NO == 2) {
-    Can2.begin();
-    Can2.setBaudRate(1000000);
-    Can2.setMaxMB(NUM_TX_MAILBOXES + NUM_RX_MAILBOXES);
-    Can2.setMBFilter(ACCEPT_ALL);
-    Can2.distribute();
-    Can2.enableMBInterrupts();
-    Can2.setClock(CLK_60MHz);
-    Can2.onReceive(rxCallback);
-    Serial.println("CAN2 ready");
-  }
+  // Setup all CAN channels (3 on the Teensy)
+  Can0.begin();
+  Can0.setBaudRate(1000000);
+  Can0.setMaxMB(NUM_TX_MAILBOXES + NUM_RX_MAILBOXES);
+  Can0.setMBFilter(ACCEPT_ALL);
+  Can0.distribute();
+  Can0.enableMBInterrupts();
+  Can0.setClock(CLK_60MHz);
+  Can0.onReceive(rxCallback);
+  Serial.println("CAN0 ready");
+
+  Can1.begin();
+  Can1.setBaudRate(1000000);
+  Can1.setMaxMB(NUM_TX_MAILBOXES + NUM_RX_MAILBOXES);
+  Can1.setMBFilter(ACCEPT_ALL);
+  Can1.distribute();
+  Can1.enableMBInterrupts();
+  Can1.setClock(CLK_60MHz);
+  Can1.onReceive(rxCallback);
+  Serial.println("CAN1 ready");
+
+  Can2.begin();
+  Can2.setBaudRate(1000000);
+  Can2.setMaxMB(NUM_TX_MAILBOXES + NUM_RX_MAILBOXES);
+  Can2.setMBFilter(ACCEPT_ALL);
+  Can2.distribute();
+  Can2.enableMBInterrupts();
+  Can2.setClock(CLK_60MHz);
+  Can2.onReceive(rxCallback);
+  Serial.println("CAN2 ready");
+
 }
 
 void canWrite(const CAN_message_t &msg) {
@@ -230,16 +235,28 @@ void loop() {
 
       udp.read((uint8_t *)&cmd, sizeof(cmd));
 
+      if (CANBUS_NO != cmd.can_bus_no) {
+        CANBUS_NO = cmd.can_bus_no;
+        Serial.printf("Switched to CAN bus %d\n", CANBUS_NO);
+      }
+
+      if (ACT_ID != cmd.can_id) {
+        ACT_ID = cmd.can_id;
+        Serial.printf("New CAN ID: %d\n", ACT_ID);
+      }
+
       Serial.printf(
-        "amp=%.2f freq=%.2f kp=%.1f kd=%.2f mode=%d\n",
+        "amp=%.2f freq=%.2f kp=%.1f kd=%.2f mode=%d can_bus_no=%d can_id=%d\n",
         cmd.amp,
         cmd.freq,
         cmd.kp,
         cmd.kd,
-        cmd.mode
+        cmd.mode,
+        cmd.can_bus_no,
+        cmd.can_id
       );
 
-      if (cmd.mode == MIT_MODE && !mitEnabled) {
+      if (cmd.mode == MIT_MODE) {
         /*Serial.println("Entering MIT Mode");
         sendMode(MIT_MODE);
         mitEnabled = true;
@@ -247,7 +264,7 @@ void loop() {
         enterMIT();
       }
       
-      if (cmd.mode == MENU_MODE && mitEnabled) {
+      if (cmd.mode == MENU_MODE) {
         sendMode(MENU_MODE);
         mitEnabled = false;
       }
